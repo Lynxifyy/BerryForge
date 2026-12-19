@@ -280,12 +280,17 @@ fun CommitSheet(
                                 return@launchSafely
                             }
                             val done = outcome.getOrThrow()
-                            if (done.pushed || done.files.isNotEmpty()) {
+                            if (done.pushed) {
                                 onCommitted(done.branch)
                                 done.note?.let { viewModel.toast(it) }
                                 onDismiss()
                             } else {
+                                // Sandbox or blocked: the real working copy was not pushed,
+                                // so the editor must keep its dirty state. Only surface the
+                                // note (and close the sheet when the local commit was
+                                // recorded so the user is not left staring at it).
                                 viewModel.toast(done.note ?: "Nothing was pushed.")
+                                if (done.files.isNotEmpty()) onDismiss()
                             }
                         }
                     },

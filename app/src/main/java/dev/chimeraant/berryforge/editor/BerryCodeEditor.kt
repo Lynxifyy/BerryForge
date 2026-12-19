@@ -19,8 +19,8 @@ import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer
 import io.github.rosemoe.sora.widget.CodeEditor
+import dev.chimeraant.berryforge.core.launchSafely
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Minimum gap between content-change emissions to the host.
@@ -195,12 +195,15 @@ fun BerryCodeEditor(
             config.diagnostics.forEach { d ->
                 val startLine = (d.startLine - 1).coerceIn(0, (content.lineCount - 1).coerceAtLeast(0))
                 val endLine = (d.endLine - 1).coerceIn(startLine, (content.lineCount - 1).coerceAtLeast(0))
-                val lineLen = content.getColumnCount(startLine)
                 val startChar = if (content.lineCount > 0) {
                     content.getCharIndex(startLine, 0)
                 } else 0
+                // Use the *end* line's length: a multi-line finding previously used the
+                // start line's column count, which put the end offset on the wrong line
+                // (and could exceed the buffer).
+                val endColumn = content.getColumnCount(endLine)
                 val endChar = if (content.lineCount > 0) {
-                    content.getCharIndex(endLine, lineLen) + 1
+                    content.getCharIndex(endLine, endColumn) + 1
                 } else 0
                 if (endChar > startChar) {
                     container.addDiagnostic(
@@ -240,7 +243,7 @@ fun BerryCodeEditor(
                 currentOnChange(editor.text.toString())
             } else if (!throttle.flushScheduled) {
                 throttle.flushScheduled = true
-                scope.launch {
+                scope.launchSafely {
                     delay(CONTENT_EMIT_INTERVAL_MS)
                     throttle.flushScheduled = false
                     throttle.lastEmit = System.currentTimeMillis()

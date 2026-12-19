@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug-only override: permit cleartext so a plain-HTTP LAN LLM endpoint (Ollama,
+  llama.cpp, LM Studio) can be reached during development. This file has the same name as
+  the one in src/main, so the debug build type's resource wins at merge time and release
+  builds keep the strict config.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

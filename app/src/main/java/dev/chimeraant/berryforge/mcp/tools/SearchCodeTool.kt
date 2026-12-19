@@ -79,9 +79,12 @@ class SearchCodeTool(
         }
 
         val results = mutableListOf<Triple<String, Int, String>>()
+        val pathPrefix = pathFilter?.trimEnd('/')
         for (path in localFiles) {
             if (results.size >= limit) break
-            if (pathFilter != null && !path.startsWith(pathFilter)) continue
+            // Match on a path-segment boundary so a filter of "src" does not also match
+            // "src2/...". A bare startsWith let sibling prefixes through.
+            if (pathPrefix != null && path != pathPrefix && !path.startsWith("$pathPrefix/")) continue
             // Skip anything that is unlikely to be text and would waste time.
             if (path.substringAfterLast('.', "").lowercase() in BINARY_EXTENSIONS) continue
             val text = workspace.readLocal(owner, name, path) ?: continue

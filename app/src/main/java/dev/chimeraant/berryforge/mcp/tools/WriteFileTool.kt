@@ -78,15 +78,18 @@ class WriteFileTool(
             ?: ""
 
         if (createDirs) target.parentFile?.mkdirs()
-        withContext(Dispatchers.IO) { target.writeText(content) }
 
-        if (!sandboxed) {
-            // Record it as a real working-copy edit so the commit flow sees it.
-            workspace.writeLocal(owner, name, path, content)
-        } else {
+        if (sandboxed) {
+            // The scratch copy is written directly; the real working copy is untouched.
+            withContext(Dispatchers.IO) { target.writeText(content) }
             // Still record the change for the audit trail and revert, without marking the
             // real working copy dirty.
             workspace.recordSandboxWrite(owner, name, path, content)
+        } else {
+            // Route through the workspace rather than writing the file first: writeLocal
+            // reads the pre-edit contents to capture the diff/revert baseline, so writing
+            // the file beforehand made the "original" the new content and broke revert.
+            workspace.writeLocal(owner, name, path, content)
         }
 
         sessions.recordChange(path = path, before = before, after = content)

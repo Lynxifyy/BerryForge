@@ -16,7 +16,9 @@ import android.util.Log
 class ApkInstallReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_INSTALL_RESULT) return
+        // The action is namespaced by applicationId so the debug build (.debug suffix)
+        // cannot collide with release. A hardcoded action did not follow the suffix.
+        if (intent.action != actionFor(context)) return
 
         // PackageInstaller delivers its status in EXTRA_STATUS as a PackageInstaller
         // status code, not the legacy EXTRA_INSTALL_RESULT used by the intent-based
@@ -43,7 +45,10 @@ class ApkInstallReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "ApkInstallReceiver"
-        const val ACTION_INSTALL_RESULT = "dev.chimeraant.berryforge.APK_INSTALL_RESULT"
+        const val ACTION_SUFFIX = ".APK_INSTALL_RESULT"
+
+        /** The install-result action for [context]'s applicationId. */
+        fun actionFor(context: Context): String = context.packageName + ACTION_SUFFIX
 
         // Legacy extras, kept so the intent-based fallback path is still understood.
         private const val EXTRA_PACKAGE_NAME = "android.intent.extra.PACKAGE_NAME"

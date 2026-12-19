@@ -58,7 +58,7 @@
             android:name=".build.ApkInstallReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="dev.chimeraant.berryforge.APK_INSTALL_RESULT" />
+                <action android:name="${applicationId}.APK_INSTALL_RESULT" />
             </intent-filter>
         </receiver>
 

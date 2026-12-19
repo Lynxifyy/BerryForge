@@ -2,6 +2,9 @@ package dev.chimeraant.berryforge.ui.components
 
 import android.annotation.SuppressLint
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebViewClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.animation.AnimatedVisibility
@@ -216,6 +219,26 @@ fun HtmlPreviewSheet(
                             settings.allowUniversalAccessFromFileURLs = false
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             webChromeClient = WebChromeClient()
+                            // A preview is a closed sandbox. Without a client it could
+                            // navigate away (or fetch remote resources) even though its
+                            // file-access flags are off, contradicting the offline intent.
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean = true
+
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): WebResourceResponse? {
+                                    return when (request?.url?.scheme?.lowercase()) {
+                                        "http", "https" ->
+                                            WebResourceResponse("text/plain", "utf-8", 0, "Blocked", emptyMap(), null)
+                                        else -> null
+                                    }
+                                }
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize(),

@@ -1,6 +1,7 @@
 package dev.chimeraant.berryforge.data.github
 
 import dev.chimeraant.berryforge.core.Http
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import dev.chimeraant.berryforge.data.settings.SecureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -99,7 +100,7 @@ class GitHubAuth(private val secure: SecureStore) {
                 }
             }
             error("Timed out waiting for approval. Start again.")
-        }
+        }.onFailure { it.rethrowIfCancellation() }
     }
 
     /** Step 3: resolve the token to a login and persist it under that account. */
@@ -119,7 +120,7 @@ class GitHubAuth(private val secure: SecureStore) {
             secure.saveAccount(user.login, token)
             secure.activeLogin = user.login
             user
-        }
+        }.onFailure { it.rethrowIfCancellation() }
     }
 
     fun signOut(login: String) = secure.removeAccount(login)

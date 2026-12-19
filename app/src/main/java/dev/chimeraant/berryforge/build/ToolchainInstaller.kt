@@ -3,6 +3,7 @@ package dev.chimeraant.berryforge.build
 import android.content.Context
 import android.util.Log
 import dev.chimeraant.berryforge.core.Http
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -573,6 +574,7 @@ class ToolchainInstaller(private val context: Context) {
                 part.renameTo(target)
                 return
             } catch (error: Exception) {
+                error.rethrowIfCancellation()
                 lastError = error
                 part.delete()
                 // A 404 is a missing pinned version, not a transient blip: retrying the

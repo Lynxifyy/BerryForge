@@ -1,5 +1,4 @@
 import com.android.build.api.variant.impl.VariantOutputImpl
-import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -7,6 +6,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+// Release signing is supplied by CI (or a local shell) through environment variables.
+// Nothing secret is checked in; when the variables are absent the release build stays
+// unsigned so ordinary debug/CI builds still work.
+val releaseKeystorePath = System.getenv("BERRYFORGE_KEYSTORE_PATH")
+val releaseStorePassword = System.getenv("BERRYFORGE_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("BERRYFORGE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("BERRYFORGE_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseKeystorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { !it.isNullOrBlank() }
 
 android {
     namespace = "dev.chimeraant.berryforge"
@@ -21,6 +34,17 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -29,6 +53,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -60,7 +87,10 @@ android {
     }
 
     lint {
-        abortOnError = false
+        // AGENTS.md requires a clean lint. Leaving this false meant a real error shipped
+        // green; warnings stay non-fatal.
+        abortOnError = true
+        warningsAsErrors = false
     }
 }
 
@@ -69,8 +99,8 @@ android {
  *
  * AGP's default is `<module>-<buildType>.apk` (app-debug.apk, app-release-unsigned.apk),
  * which is an implementation detail that leaks into CI artefacts and release uploads.
- * Pinning the name here means the build output is already called BerryForge.apk and no
- * downstream step has to rename it.
+ * The name includes the variant so debug and release do not both write BerryForge.apk
+ * (they used to, which made the second build overwrite the first).
  *
  * `outputFileName` is only exposed on the internal `VariantOutputImpl`, not on the
  * public `VariantOutput` interface, so the output is cast. This is the documented
@@ -80,7 +110,7 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            (output as? VariantOutputImpl)?.outputFileName?.set("BerryForge.apk")
+            (output as? VariantOutputImpl)?.outputFileName?.set("BerryForge-${variant.name}.apk")
         }
     }
 }

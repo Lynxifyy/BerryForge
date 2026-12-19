@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the directories FileProvider actually serves. The previous config exposed all of
+  filesDir (`path="."`), toolchains and external files, so any code path that could name a
+  file there could hand it to another app. APK hand-off only needs builds/ and workspaces/.
+-->
 <paths>
-    <files-path name="internal_files" path="." />
-    <files-path name="toolchains" path="toolchains/" />
-    <files-path name="workspaces" path="workspaces/" />
     <files-path name="builds" path="builds/" />
+    <files-path name="workspaces" path="workspaces/" />
     <cache-path name="cache" path="." />
-    <external-files-path name="ext_files" path="." />
 </paths>

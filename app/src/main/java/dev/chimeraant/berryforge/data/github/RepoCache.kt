@@ -43,12 +43,12 @@ class RepoCache(private val context: Context) {
     // ---- Trees ----
 
     suspend fun putTree(repo: String, branch: String, tree: GhTree) = write(
-        "tree_${repo.replace('/', '_')}_$branch",
+        "tree_${safe(repo)}_${safe(branch)}",
         json.encodeToString(GhTree.serializer(), tree),
     )
 
     suspend fun getTree(repo: String, branch: String, allowStale: Boolean = false): GhTree? =
-        read("tree_${repo.replace('/', '_')}_$branch", allowStale)?.let {
+        read("tree_${safe(repo)}_${safe(branch)}", allowStale)?.let {
             runCatching { json.decodeFromString(GhTree.serializer(), it) }.getOrNull()
         }
 
@@ -94,7 +94,22 @@ class RepoCache(private val context: Context) {
     }
 
     private fun filePrefix(repo: String, branch: String, path: String) =
-        "file_${repo.replace('/', '_')}_${branch}_${path.replace('/', '_')}"
+        "file_${safe(repo)}_${safe(branch)}_${safe(path)}"
+
+    /**
+     * Flattens a repo/branch/path component into a safe filename fragment.
+     *
+     * Branch names legitimately contain `/` (`feature/foo`). Interpolated straight into
+     * a cache filename that path becomes a subdirectory that does not exist, so the write
+     * silently failed and the cache never populated. Every character that is not a
+     * filename-safe character is mapped to `_`.
+     */
+    private fun safe(component: String): String =
+        buildString(component.length) {
+            component.forEach { ch ->
+                append(if (ch.isLetterOrDigit() || ch == '-' || ch == '.' || ch == '_') ch else '_')
+            }
+        }
 
     private fun fileKey(repo: String, branch: String, path: String, sha: String) =
         "${filePrefix(repo, branch, path)}_$sha"

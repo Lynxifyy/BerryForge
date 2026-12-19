@@ -56,8 +56,11 @@ class McpHttpServer(
     /** Live connection count, used to cap concurrency. */
     private val activeConnections = java.util.concurrent.atomic.AtomicInteger(0)
 
-    /** Consecutive failed authentications, used for simple backoff. */
+    /** Consecutive failed authentications within the current window. */
     private val authFailures = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Start of the current failure window, in epoch millis (0 = no window open). */
+    private val authWindowStart = java.util.concurrent.atomic.AtomicLong(0)
 
     val isRunning: Boolean get() = running
 
@@ -178,19 +181,26 @@ class McpHttpServer(
             val isPreflight = head.method == "OPTIONS"
 
             if (!isHealth && !isPreflight) {
-                if (authFailures.get() >= MAX_AUTH_FAILURES_PER_WINDOW) {
-                    writeResponse(output, 429, "Too Many Requests", "text/plain", "Too many failed attempts")
-                    return
-                }
-                if (!handler.authenticate(head.header("Authorization"))) {
-                    authFailures.incrementAndGet()
+                // Authenticate first, always. The previous order checked the failure
+                // counter before authenticating, so once an attacker (or a flaky client)
+                // racked up the limit, *valid* bearer tokens were locked out with 429
+                // until the process restarted. Authentication is cheap (a token compare)
+                // and the body is still unread, so doing it unconditionally is safe and
+                // cannot be weaponised into a denial of service against the real client.
+                if (handler.authenticate(head.header("Authorization"))) {
+                    clearAuthFailures()
+                } else {
+                    val lockedOut = recordAuthFailure()
                     // Drain and discard any announced body so the client is not left
                     // blocked writing into a socket we are about to close.
                     discardBody(input, head.contentLength)
-                    writeUnauthorized(output)
+                    if (lockedOut) {
+                        writeResponse(output, 429, "Too Many Requests", "text/plain", "Too many failed attempts")
+                    } else {
+                        writeUnauthorized(output)
+                    }
                     return
                 }
-                authFailures.set(0)
             }
 
             // Validate the Host and Origin before touching the body.
@@ -199,6 +209,7 @@ class McpHttpServer(
                 writeResponse(output, 403, "Forbidden", "text/plain", "Origin not allowed")
                 return
             }
+            val corsOrigin = head.header("Origin")
 
             // Cap the body. A larger one is rejected outright rather than buffered.
             val contentLength = head.contentLength
@@ -211,12 +222,12 @@ class McpHttpServer(
             val body = if (contentLength > 0) readBody(input, contentLength) else ""
 
             when {
-                isPreflight -> writeCorsPreflight(output)
-                isHealth -> writeResponse(output, 200, "OK", "text/plain", "ok")
-                path == "/mcp" && head.method == "GET" -> handleIdentity(output, head)
-                path == "/mcp/sse" && head.method == "GET" -> handleSse(client, output, head)
-                path == "/mcp" && head.method == "POST" -> handleMcpPost(output, head, body)
-                else -> writeResponse(output, 404, "Not Found", "text/plain", "No route $path")
+                isPreflight -> writeCorsPreflight(output, corsOrigin)
+                isHealth -> writeResponse(output, 200, "OK", "text/plain", "ok", corsOrigin)
+                path == "/mcp" && head.method == "GET" -> handleIdentity(output, head, corsOrigin)
+                path == "/mcp/sse" && head.method == "GET" -> handleSse(client, output, head, corsOrigin)
+                path == "/mcp" && head.method == "POST" -> handleMcpPost(output, head, body, corsOrigin)
+                else -> writeResponse(output, 404, "Not Found", "text/plain", "No route $path", corsOrigin)
             }
         } catch (error: Exception) {
             Log.w(TAG, "Client handling failed", error)
@@ -231,13 +242,42 @@ class McpHttpServer(
      * The endpoint is reachable through a public tunnel, so a browser on any page could
      * otherwise POST to it. A present Origin must be in the allow-list; an absent Origin
      * is allowed because command-line MCP clients do not send one.
+     *
+     * The Origin is parsed and only its host is compared. The previous check used
+     * `origin.contains(suffix)`, so `https://evil.com/.trycloudflare.com` passed as if it
+     * were a tunnel origin.
      */
     private fun isOriginAllowed(request: HttpRequest): Boolean {
         val origin = request.header("Origin")
         if (origin.isNullOrBlank()) return true
-        if (origin in ALLOWED_ORIGINS) return true
-        // Tunnels assign a fresh hostname per start, so allow the tunnel suffixes.
-        return TUNNEL_ORIGIN_SUFFIXES.any { origin.contains(it) }
+        val host = runCatching { java.net.URI(origin).host }.getOrNull()?.lowercase()
+            ?: return false
+        if (host in ALLOWED_ORIGIN_HOSTS) return true
+        // Tunnels assign a fresh subdomain per start, so match the host suffix exactly.
+        return TUNNEL_ORIGIN_HOST_SUFFIXES.any { host.endsWith(it) }
+    }
+
+    /**
+     * Records a failed authentication and reports whether the client should now be
+     * refused with 429.
+     *
+     * The window is time-bounded: the counter and its start are reset once
+     * [AUTH_WINDOW_MS] has elapsed, so a burst of failures produces a temporary throttle
+     * rather than a permanent lockout until restart.
+     */
+    private fun recordAuthFailure(): Boolean {
+        val now = System.currentTimeMillis()
+        val start = authWindowStart.get()
+        if (start == 0L || now - start >= AUTH_WINDOW_MS) {
+            authWindowStart.set(now)
+            authFailures.set(0)
+        }
+        return authFailures.incrementAndGet() > MAX_AUTH_FAILURES_PER_WINDOW
+    }
+
+    private fun clearAuthFailures() {
+        authFailures.set(0)
+        authWindowStart.set(0L)
     }
 
     /** Reads exactly [length] bytes, never more. */
@@ -268,28 +308,34 @@ class McpHttpServer(
         }
     }
 
-    private suspend fun handleIdentity(output: OutputStream, request: HttpRequest) {
+    private suspend fun handleIdentity(output: OutputStream, request: HttpRequest, corsOrigin: String?) {
         writeResponse(
             output,
             200,
             "OK",
             "application/json",
             """{"server":"${Mcp.SERVER_NAME}","version":"${Mcp.SERVER_VERSION}","protocol":"${Mcp.PROTOCOL_VERSION}","transport":"streamable-http","tools":${handler.tools.size}}""",
+            corsOrigin,
         )
     }
 
-    private suspend fun handleMcpPost(output: OutputStream, request: HttpRequest, body: String) {
+    private suspend fun handleMcpPost(
+        output: OutputStream,
+        request: HttpRequest,
+        body: String,
+        corsOrigin: String?,
+    ) {
         // Authentication already happened in handleClient, before the body was read.
         if (body.isBlank()) {
-            writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Empty body"}""")
+            writeResponse(output, 400, "Bad Request", "application/json", """{"error":"Empty body"}""", corsOrigin)
             return
         }
         val response = handler.handleMessage(body)
         if (response == null) {
             // Notification: acknowledge with 202 and no content, per the spec.
-            writeResponse(output, 202, "Accepted", "application/json", "")
+            writeResponse(output, 202, "Accepted", "application/json", "", corsOrigin)
         } else {
-            writeResponse(output, 200, "OK", "application/json", response)
+            writeResponse(output, 200, "OK", "application/json", response, corsOrigin)
         }
     }
 
@@ -299,14 +345,21 @@ class McpHttpServer(
      * keeps the connection open and forwards nothing until a POST arrives, which is
      * sufficient for the request/response pattern MCP tools use.
      */
-    private suspend fun handleSse(client: Socket, output: OutputStream, request: HttpRequest) {
+    private suspend fun handleSse(
+        client: Socket,
+        output: OutputStream,
+        request: HttpRequest,
+        corsOrigin: String?,
+    ) {
         // Authentication already happened in handleClient, before the body was read.
         val headers = buildString {
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: text/event-stream\r\n")
             append("Cache-Control: no-cache\r\n")
             append("Connection: keep-alive\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
+            // Echo only the validated origin; a wildcard would let any page read the
+            // stream even though isOriginAllowed had rejected it.
+            if (corsOrigin != null) append("Access-Control-Allow-Origin: $corsOrigin\r\nVary: Origin\r\n")
             append("\r\n")
         }
         output.write(headers.toByteArray(StandardCharsets.UTF_8))
@@ -389,15 +442,21 @@ class McpHttpServer(
         reason: String,
         contentType: String,
         body: String,
+        corsOrigin: String? = null,
     ) {
         val bytes = body.toByteArray(StandardCharsets.UTF_8)
         val headers = buildString {
             append("HTTP/1.1 $status $reason\r\n")
             append("Content-Type: $contentType; charset=utf-8\r\n")
             append("Content-Length: ${bytes.size}\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
-            append("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id, Accept\r\n")
-            append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+            // Echo only the validated origin. A wildcard here contradicted the Origin
+            // check: any page could read the response even when isOriginAllowed said no.
+            if (corsOrigin != null) {
+                append("Access-Control-Allow-Origin: $corsOrigin\r\n")
+                append("Vary: Origin\r\n")
+                append("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id, Accept\r\n")
+                append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+            }
             append("Connection: close\r\n")
             append("\r\n")
         }
@@ -414,7 +473,6 @@ class McpHttpServer(
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("WWW-Authenticate: Bearer realm=\"berryforge\"\r\n")
             append("Content-Length: ${bytes.size}\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
             append("Connection: close\r\n")
             append("\r\n")
         }
@@ -423,13 +481,16 @@ class McpHttpServer(
         output.flush()
     }
 
-    private fun writeCorsPreflight(output: OutputStream) {
+    private fun writeCorsPreflight(output: OutputStream, corsOrigin: String?) {
         val headers = buildString {
             append("HTTP/1.1 204 No Content\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
-            append("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id, Accept\r\n")
-            append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
-            append("Access-Control-Max-Age: 86400\r\n")
+            if (corsOrigin != null) {
+                append("Access-Control-Allow-Origin: $corsOrigin\r\n")
+                append("Vary: Origin\r\n")
+                append("Access-Control-Allow-Headers: Authorization, Content-Type, Mcp-Session-Id, Accept\r\n")
+                append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+                append("Access-Control-Max-Age: 86400\r\n")
+            }
             append("Content-Length: 0\r\n")
             append("Connection: close\r\n")
             append("\r\n")
@@ -479,21 +540,25 @@ class McpHttpServer(
          */
         private const val MAX_DISCARD_BYTES = 256 * 1024
 
-        /** Failed auth attempts tolerated before requests are refused with 429. */
+        /** Failed auth attempts tolerated within [AUTH_WINDOW_MS] before 429. */
         private const val MAX_AUTH_FAILURES_PER_WINDOW = 50
 
+        /** How long a failure burst stays counted before the throttle resets. */
+        private const val AUTH_WINDOW_MS = 60_000L
+
         /**
-         * Origins permitted to call the endpoint from a browser. Command-line clients
+         * Hosts permitted to call the endpoint from a browser. Command-line clients
          * send no Origin and are always allowed; a browser always sends one, so this
-         * stops a random page from POSTing to the tunnel.
+         * stops a random page from POSTing to the tunnel. Only the parsed Origin host is
+         * compared, so scheme and port cannot be used to smuggle a different origin in.
          */
-        private val ALLOWED_ORIGINS = setOf(
-            "https://app.all-hands.dev",
-            "https://docs.all-hands.dev",
+        private val ALLOWED_ORIGIN_HOSTS = setOf(
+            "app.all-hands.dev",
+            "docs.all-hands.dev",
         )
 
-        /** Tunnel hosts assign a fresh subdomain per start, so match by suffix. */
-        private val TUNNEL_ORIGIN_SUFFIXES = listOf(
+        /** Tunnel hosts assign a fresh subdomain per start, so match the host suffix. */
+        private val TUNNEL_ORIGIN_HOST_SUFFIXES = listOf(
             ".trycloudflare.com",
             ".ngrok-free.app",
             ".ngrok.io",

@@ -157,7 +157,9 @@ class SecureStore(context: Context) {
         // in this file (name fixed by the library). The Keystore may also have dropped
         // that wrapping key, so on a rebuild the stale keyset must go too, or the
         // recreate attempt fails again.
-        val keysetFile = File(sharedPrefsDir, KEYSTORE_KEYSET_FILE)
+        // SharedPreferences stores this under "<name>.xml"; without the suffix the
+        // stale keyset was never deleted and the rebuild failed the same way again.
+        val keysetFile = File(sharedPrefsDir, "$KEYSTORE_KEYSET_FILE.xml")
         try {
             return createEncrypted(context)
         } catch (error: GeneralSecurityException) {
@@ -237,8 +239,8 @@ class SecureStore(context: Context) {
  * rest. This keeps the app launchable (signed out) even when secure storage is unusable.
  */
 private class InMemoryPrefs : SharedPreferences {
-    private val data = HashMap<String, Any?>()
-    override fun getAll(): Map<String, *> = data
+    private val data = java.util.concurrent.ConcurrentHashMap<String, Any?>()
+    override fun getAll(): Map<String, *> = HashMap(data)
     override fun getString(key: String, defValue: String?): String? =
         data[key] as? String ?: defValue
     override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? =
@@ -253,8 +255,11 @@ private class InMemoryPrefs : SharedPreferences {
     override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {}
 }
 
-private class InMemoryEditor(private val data: HashMap<String, Any?>) : SharedPreferences.Editor {
+private class InMemoryEditor(
+    private val data: MutableMap<String, Any?>,
+) : SharedPreferences.Editor {
     private val staged = HashMap<String, Any?>()
+    private var clearRequested = false
     override fun putString(key: String, value: String?): SharedPreferences.Editor { staged[key] = value; return this }
     override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor { staged[key] = values; return this }
     override fun putInt(key: String, value: Int): SharedPreferences.Editor { staged[key] = value; return this }
@@ -262,7 +267,17 @@ private class InMemoryEditor(private val data: HashMap<String, Any?>) : SharedPr
     override fun putFloat(key: String, value: Float): SharedPreferences.Editor { staged[key] = value; return this }
     override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor { staged[key] = value; return this }
     override fun remove(key: String): SharedPreferences.Editor { staged[key] = null; return this }
-    override fun clear(): SharedPreferences.Editor { staged.clear(); return this }
-    override fun commit(): Boolean { data.putAll(staged); return true }
+    // clear() must empty the backing store on commit, not the staging map. Clearing
+    // `staged` was a no-op, so "clear all credentials" silently kept them.
+    override fun clear(): SharedPreferences.Editor { clearRequested = true; staged.clear(); return this }
+    override fun commit(): Boolean {
+        if (clearRequested) data.clear()
+        // A null value means remove, matching SharedPreferences' putString(k, null)
+        // semantics. Storing null left contains() == true for a removed key.
+        staged.forEach { (key, value) -> if (value == null) data.remove(key) else data[key] = value }
+        staged.clear()
+        clearRequested = false
+        return true
+    }
     override fun apply() { commit() }
 }

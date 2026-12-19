@@ -59,3 +59,16 @@ suspend fun <T> setting(label: String, read: suspend () -> T): T? =
         Log.w(TAG, "Could not read $label; using the default", error)
         null
     }
+
+/**
+ * Rethrows [CancellationException] so a broad `catch (Exception)` or `runCatching` does
+ * not swallow coroutine cancellation.
+ *
+ * A `runCatching` that catches `CancellationException` makes a cancelled download or
+ * sign-in keep retrying instead of stopping, and can leave a coroutine running after its
+ * scope is gone. Call this from the failure branch: `catch (e: Exception) { e.rethrowIfCancellation(); ... }`
+ * or `.onFailure { it.rethrowIfCancellation() }`.
+ */
+fun Throwable.rethrowIfCancellation() {
+    if (this is CancellationException) throw this
+}

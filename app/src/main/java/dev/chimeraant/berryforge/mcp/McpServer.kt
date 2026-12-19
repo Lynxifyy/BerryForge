@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import dev.chimeraant.berryforge.build.BuildLogParser
 import dev.chimeraant.berryforge.build.GradleRunner
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import dev.chimeraant.berryforge.data.editor.EditorWorkspace
 import dev.chimeraant.berryforge.data.github.CommitFlow
 import dev.chimeraant.berryforge.data.github.GitHubApi
@@ -77,7 +78,7 @@ class McpServer(
         ListReposTool(api, cache),
         ListFilesTool(api, workspace),
         SearchCodeTool(api, workspace),
-        ReadFileTool(api, cache, workspace),
+        ReadFileTool(api, cache, workspace, secure),
         WriteFileTool(api, workspace, sessions, sandbox),
         DeleteFileTool(workspace, sessions, sandbox),
         GetDiffTool(commitFlow, workspace),
@@ -339,6 +340,7 @@ class McpServer(
                 false
             }
         } catch (error: Exception) {
+            error.rethrowIfCancellation()
             false
         }
     }

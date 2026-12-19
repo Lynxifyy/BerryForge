@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -124,6 +125,7 @@ class SettingsStore(private val context: Context) {
         // A write to a corrupt store also throws; swallowing it keeps the app usable
         // (the prefs simply do not persist this session) instead of crashing the caller.
         runCatching { context.settingsDataStore.edit(block) }
+            .onFailure { it.rethrowIfCancellation() }
     }
 
     companion object {

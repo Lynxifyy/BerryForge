@@ -149,17 +149,19 @@ class BerryViewModel(private val container: AppContainer) : ViewModel() {
             runCatching {
                 container.settings.onboardingDone.collect {
                     _onboardingDone.value = it
+                    onboardingEmitted = true
                     markSettingsBootstrappedIfReady()
                 }
-            }.onFailure { markSettingsBootstrappedIfReady() }
+            }.onFailure { onboardingEmitted = true; markSettingsBootstrappedIfReady() }
         }
         viewModelScope.launchSafely {
             runCatching {
                 container.settings.toolchainReady.collect {
                     _toolchainReady.value = it
+                    toolchainEmitted = true
                     markSettingsBootstrappedIfReady()
                 }
-            }.onFailure { markSettingsBootstrappedIfReady() }
+            }.onFailure { toolchainEmitted = true; markSettingsBootstrappedIfReady() }
         }
         viewModelScope.launchSafely {
             runCatching {
@@ -181,9 +183,10 @@ class BerryViewModel(private val container: AppContainer) : ViewModel() {
                         container.toolchain.execBlockedReason() == null
                 }
                 _toolchainReady.value = ready
+                diskChecked = true
                 markSettingsBootstrappedIfReady()
                 if (ready) container.settings.setToolchainReady(true)
-            }.onFailure { markSettingsBootstrappedIfReady() }
+            }.onFailure { diskChecked = true; markSettingsBootstrappedIfReady() }
         }
         viewModelScope.launchSafely {
             runCatching {
@@ -258,6 +261,11 @@ class BerryViewModel(private val container: AppContainer) : ViewModel() {
     fun signOut() {
         val login = container.secure.activeLogin
         viewModelScope.launchSafely {
+            // Tear the remote surface down first. Signing out used to leave the MCP
+            // server, the tunnel and the foreground service running, so a tunnel URL that
+            // was live before sign-out stayed reachable with no account behind it.
+            runCatching { stopMcp() }
+            _toast.value = null
             // Revoke every stored token, not just the active one, and clear the mirrors.
             // Previously only the active account was revoked and the workspaces were left
             // on disk, so a signed-out device still held repository content.
@@ -677,13 +685,23 @@ class BerryViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launchSafely { container.settings.setOnboardingDone(true) }
     }
 
+    // Signals that each of the three launch reads has produced a value. The gate opens
+    // only once all three are in, so the first-run wizard cannot flash over a returning
+    // user before the toolchain and on-disk checks have answered.
+    private var onboardingEmitted = false
+    private var toolchainEmitted = false
+    private var diskChecked = false
+
     /**
-     * Flips [settingsBootstrapped] once the onboarding flag has been read. The explicit
-     * disk read in [init] also drives it, so the flag is never blocked on the DataStore
-     * emission ordering.
+     * Flips [settingsBootstrapped] only after onboarding, the persisted toolchain flag
+     * and the explicit on-disk toolchain check have all answered. Previously it opened
+     * on the first emission of any single collector, which let the first-run wizard pop
+     * over a returning user whose other reads were still in flight.
      */
     private fun markSettingsBootstrappedIfReady() {
-        _settingsBootstrapped.compareAndSet(expect = false, update = true)
+        if (onboardingEmitted && toolchainEmitted && diskChecked) {
+            _settingsBootstrapped.compareAndSet(expect = false, update = true)
+        }
     }
 
     /** Hands a built APK to the platform installer via the app's FileProvider. */

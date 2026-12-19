@@ -14,8 +14,9 @@ component, and nothing else. Everything else is new code.
 
 - **Package:** `dev.chimeraant.berryforge`
 - **Min SDK:** 26 · **Target SDK:** 35
-- **Kotlin + Jetpack Compose only.** No XML layouts, no Material Design defaults,
-  no Material icons.
+- **Kotlin + Jetpack Compose only.** No XML layouts. Material 3 is used only as a
+  substrate (theme, text fields, dropdowns); every visible surface is custom-styled,
+  and no Material icon is referenced.
 
 ## What it does
 
@@ -23,7 +24,7 @@ component, and nothing else. Everything else is new code.
 | --- | --- |
 | 1 | GitHub device-flow sign-in, repo browser, code editor with TextMate highlighting, AI code review, commit and PR flow |
 | 2 | On-device JDK and Android SDK installer, Gradle runner with live output, searchable build log, APK install and share |
-| 3 | Embedded MCP server exposing eight tools, on a public HTTPS endpoint via Cloudflare, ngrok or a custom relay |
+| 3 | Embedded MCP server exposing fourteen tools, on a public HTTPS endpoint via Cloudflare, ngrok or a custom relay |
 | 4 | Live agent session viewer, approval gates, sandbox mode, session history with revert |
 | 5 | PTY-backed terminal, profile screen, owner badge |
 
@@ -62,7 +63,7 @@ data/
 editor/      Sora Editor bootstrap, BerryForge TextMate theme, Compose wrapper
 ai/          OpenAI-compatible review and commit-message generation
 build/       toolchain installer, archive extraction, Gradle runner, log parser
-mcp/         MCP protocol, HTTP/SSE transport, eight tools, three tunnel modes
+mcp/         MCP protocol, HTTP/SSE transport, fourteen tools, three tunnel modes
 sandbox/     the single authority on what a connected agent may do
 session/     agent activity feed, approval gates, change capture and revert
 terminal/    shell environment, shims, PTY host
@@ -170,7 +171,7 @@ shimmed because it only needs `gradlew`, which exists.
 ./gradlew testDebugUnitTest
 ```
 
-47 unit tests across the build log parser, the diff engine, MCP argument validation
+155 unit tests across the build log parser, the diff engine, MCP argument validation
 and archive extraction. They are pure JVM, so they run without a device, and CI runs
 them plus lint on every push and pull request.
 

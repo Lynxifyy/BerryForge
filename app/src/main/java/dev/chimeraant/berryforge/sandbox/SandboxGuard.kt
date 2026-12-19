@@ -93,11 +93,7 @@ class SandboxGuard(
      * scratch area; otherwise it is the real repo mirror.
      */
     suspend fun resolveWriteTarget(realTarget: File): File =
-        if (isSandboxed()) {
-            File(allowedRoot, realTarget.name).also { it.parentFile?.mkdirs() }
-        } else {
-            realTarget
-        }
+        if (isSandboxed()) sandboxTargetFor(realTarget) else realTarget
 
     /**
      * Maps a real workspace path into the sandbox scratch area, preserving the relative
@@ -112,7 +108,11 @@ class SandboxGuard(
             realTarget.absolutePath
                 .substringAfter("workspaces/", realTarget.name)
         }.getOrDefault(realTarget.name)
-        return File(allowedRoot, relative).also { it.parentFile?.mkdirs() }
+        val resolved = File(allowedRoot, relative).normalize()
+        // Defense in depth: never let a crafted relative path (e.g. via `..`) land a
+        // sandbox write outside the scratch root.
+        val contained = if (isPathSafe(allowedRoot, resolved)) resolved else File(allowedRoot, realTarget.name)
+        return contained.also { it.parentFile?.mkdirs() }
     }
 
     /** Guards a raw path against traversal before it reaches the filesystem. */

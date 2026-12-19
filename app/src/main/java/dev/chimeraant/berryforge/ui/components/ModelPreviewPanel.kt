@@ -350,7 +350,7 @@ function mat4rotXY(rx,ry){var cX=Math.cos(rx),sX=Math.sin(rx),cY=Math.cos(ry),sY
   var Y=mat4identity();Y[0]=cY;Y[2]=-sY;Y[8]=sY;Y[10]=cY; /* Y rotation */
   return mat4mul(Y,R);
 }
-function mat4trans(x,y,z){return [1,0,0,x, 0,1,0,y, 0,0,1,z, 0,0,0,1];}
+function mat4trans(x,y,z){return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];}
 function mat4scale(s){return [s,0,0,0, 0,s,0,0, 0,0,s,0, 0,0,0,1];}
 var P=mat4persp(0.9,1,0.1,100);
 var drag=false,lx=0,ly=0;canvas.addEventListener('mousedown',function(e){drag=true;lx=e.clientX;ly=e.clientY;canvas.style.cursor='grabbing';});
@@ -373,7 +373,6 @@ function render(){
   gl.uniform3f(mesh.ub,0.298,0.545,0.72);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.ib);
   gl.drawElements(gl.TRIANGLES,mesh.count,mesh.idxType,0);
-  if(drag)requestAnimationFrame(render);
 }
 function loop(){if(!drag){RY+=0.002;}try{render();}catch(e){fail('Render error: '+e.message);return;}requestAnimationFrame(loop);}
 function resize(){canvas.width=canvas.clientWidth;canvas.height=canvas.clientHeight;var asp=canvas.height>0?canvas.width/canvas.height:1;P=mat4persp(0.9,asp,0.1,100);}

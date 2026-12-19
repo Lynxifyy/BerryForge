@@ -59,7 +59,6 @@ import dev.chimeraant.berryforge.ui.components.BerryEmptyState
 import dev.chimeraant.berryforge.ui.components.BerryIcon
 import dev.chimeraant.berryforge.ui.components.BerryIconButton
 import dev.chimeraant.berryforge.ui.components.BerrySheet
-import dev.chimeraant.berryforge.ui.components.BerrySnackbar
 import dev.chimeraant.berryforge.ui.components.BerrySurface
 import dev.chimeraant.berryforge.ui.components.BerryTextField
 import dev.chimeraant.berryforge.ui.components.HtmlPreviewButton
@@ -391,12 +390,6 @@ fun EditorScreen(
         )
     }
 
-        BerrySnackbar(
-            message = viewModel.toastValue(),
-            onDismiss = { viewModel.toast(null) },
-            icon = BerryIcons.Info,
-            modifier = Modifier.align(Alignment.TopEnd),
-        )
 
         // Mecha — the animated assistant. Floats just above the action strip.
         Box(

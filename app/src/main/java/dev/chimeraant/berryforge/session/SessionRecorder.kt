@@ -7,9 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
@@ -92,6 +92,11 @@ class SessionRecorder(
     private var sessionChanges = mutableListOf<FileChange>()
     private var sessionEvents = mutableListOf<AgentEvent>()
 
+    // Agent tool calls run concurrently, so the live lists and the StateFlow writes are
+    // guarded. Previously these were plain mutableListOf writes from several coroutines,
+    // which could drop or corrupt a recorded change.
+    private val stateLock = Any()
+
     init {
         _sessions.value = loadIndex()
     }
@@ -107,8 +112,10 @@ class SessionRecorder(
             sandboxed = sandboxed,
             summary = "OpenHands session",
         )
-        sessionChanges = mutableListOf()
-        sessionEvents = mutableListOf()
+        synchronized(stateLock) {
+            sessionChanges = mutableListOf()
+            sessionEvents = mutableListOf()
+        }
         _events.value = emptyList()
         _current.value = session
         log("session", "Agent connected", if (sandboxed) "Running in sandbox mode" else "Full access", severity = "info")
@@ -117,26 +124,29 @@ class SessionRecorder(
 
     fun end(summary: String? = null) {
         val active = _current.value ?: return
+        val (changes, events) = synchronized(stateLock) {
+            sessionChanges.toList() to sessionEvents.toList()
+        }
         val finished = active.copy(
             endedAt = System.currentTimeMillis(),
-            changes = sessionChanges.toList(),
+            changes = changes,
             summary = summary ?: active.summary,
-            toolCalls = sessionEvents.count { it.kind == "tool" },
-            builds = sessionEvents.count { it.kind == "build" },
-            tests = sessionEvents.count { it.kind == "test" },
+            toolCalls = events.count { it.kind == "tool" },
+            builds = events.count { it.kind == "build" },
+            tests = events.count { it.kind == "test" },
         )
         _current.value = null
-        _sessions.value = listOf(finished) + _sessions.value
+        _sessions.update { listOf(finished) + it }
         persist(finished)
         log("session", "Agent disconnected", "Session recorded", severity = "info")
     }
 
     fun incrementApproved() {
-        _current.value = _current.value?.let { it.copy(approvedActions = it.approvedActions + 1) }
+        _current.update { it?.copy(approvedActions = it.approvedActions + 1) }
     }
 
     fun incrementRejected() {
-        _current.value = _current.value?.let { it.copy(rejectedActions = it.rejectedActions + 1) }
+        _current.update { it?.copy(rejectedActions = it.rejectedActions + 1) }
     }
 
     // ---- Event feed ----
@@ -158,13 +168,13 @@ class SessionRecorder(
             path = path,
             severity = severity,
         )
-        sessionEvents += event
-        _events.value = _events.value + event
+        synchronized(stateLock) { sessionEvents += event }
+        _events.update { it + event }
     }
 
     fun clearEvents() {
         _events.value = emptyList()
-        sessionEvents = mutableListOf()
+        synchronized(stateLock) { sessionEvents = mutableListOf() }
     }
 
     // ---- Change capture ----
@@ -175,14 +185,17 @@ class SessionRecorder(
      */
     fun recordChange(path: String, before: String, after: String) {
         val diff = DiffEngine.compute(before, after)
-        sessionChanges += FileChange(
-            path = path,
-            before = before,
-            after = after,
-            added = diff.added,
-            removed = diff.removed,
-        )
-        _current.value = _current.value?.let { it.copy(changes = sessionChanges.toList()) }
+        val snapshot = synchronized(stateLock) {
+            sessionChanges += FileChange(
+                path = path,
+                before = before,
+                after = after,
+                added = diff.added,
+                removed = diff.removed,
+            )
+            sessionChanges.toList()
+        }
+        _current.update { it?.copy(changes = snapshot) }
         log(
             kind = "edit",
             title = "Edited $path",
@@ -195,7 +208,7 @@ class SessionRecorder(
     // ---- Approval gates ----
 
     fun requestApproval(request: ApprovalRequest) {
-        _pending.value = _pending.value + request
+        _pending.update { it + request }
         log(
             kind = "approval",
             title = "Awaiting approval: ${request.label}",
@@ -208,7 +221,7 @@ class SessionRecorder(
     fun resolveApproval(id: String, approved: Boolean) {
         val request = _pending.value.firstOrNull { it.id == id } ?: return
         request.decision?.complete(approved)
-        _pending.value = _pending.value.filterNot { it.id == id }
+        _pending.update { list -> list.filterNot { it.id == id } }
         if (approved) incrementApproved() else incrementRejected()
         log(
             kind = "approval",
@@ -240,7 +253,7 @@ class SessionRecorder(
             if (ok) reverted++
         }
         if (reverted > 0) {
-            log("revert", "Reverted ${session.changes.size} file(s)", session.repo, severity = "warn")
+            log("revert", "Reverted $reverted file(s)", session.repo, severity = "warn")
         }
         reverted
     }
@@ -257,7 +270,7 @@ class SessionRecorder(
         }
 
     fun deleteSession(id: String) {
-        _sessions.value = _sessions.value.filterNot { it.id == id }
+        _sessions.update { list -> list.filterNot { it.id == id } }
         runCatching { File(dir, "$id.json").delete() }
     }
 

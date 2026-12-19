@@ -80,4 +80,22 @@ class ModelViewerHtmlTest {
         val html = inlineViewerHtml("v 0 0 0\n</script><script>alert(1)</script>")
         assertFalse(html.contains("</script><script>alert"))
     }
+
+    @Test
+    fun `translation matrix is column-major`() {
+        val html = inlineViewerHtml("v 0 0 0")
+        // mat4mul reads column-major, so translation must live in the last column
+        // (indices 12,13,14), not the last row. The row-major form put x/y/z at 3/7/11
+        // and collapsed the view transform.
+        assertTrue(html.contains("function mat4trans(x,y,z){return [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];}"))
+    }
+
+    @Test
+    fun `render does not reschedule itself`() {
+        val html = inlineViewerHtml("v 0 0 0")
+        // loop() already drives every frame. A second requestAnimationFrame(render)
+        // inside render() during a drag forked a new rAF chain each frame.
+        assertFalse(html.contains("if(drag)requestAnimationFrame(render)"))
+        assertTrue(html.contains("requestAnimationFrame(loop)"))
+    }
 }

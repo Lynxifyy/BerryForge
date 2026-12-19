@@ -3,6 +3,7 @@ package dev.chimeraant.berryforge.mcp.tools
 import dev.chimeraant.berryforge.data.editor.EditorWorkspace
 import dev.chimeraant.berryforge.data.github.GitHubApi
 import dev.chimeraant.berryforge.data.github.RepoCache
+import dev.chimeraant.berryforge.data.settings.SecureStore
 import dev.chimeraant.berryforge.mcp.Mcp
 import dev.chimeraant.berryforge.mcp.McpTool
 import dev.chimeraant.berryforge.mcp.McpToolException
@@ -29,6 +30,7 @@ class ReadFileTool(
     private val api: GitHubApi,
     private val cache: RepoCache,
     private val workspace: EditorWorkspace,
+    private val secure: SecureStore,
 ) : McpTool {
 
     override val name = "read_file"
@@ -55,17 +57,24 @@ class ReadFileTool(
         val maxBytes = args.int("max_bytes", 200_000)
         val (owner, name) = McpValidation.splitRepo(repo)
 
+        // The repo list is cached under the active login's key. Reading the literal
+        // "user" key always missed, so the default branch was never resolved from cache.
+        val reposKey = "user_${secure.activeLogin ?: "anonymous"}"
         val branch = args.str("branch")?.takeIf { it.isNotBlank() }
-            ?: cache.getRepos("user", allowStale = true)
+            ?: cache.getRepos(reposKey, allowStale = true)
                 ?.firstOrNull { it.fullName.equals(repo, ignoreCase = true) }
                 ?.defaultBranch
             ?: "HEAD"
 
         val safePath = McpValidation.validatePath(path)
 
-        // 1. Local mirror, if the file was already opened or written.
-        workspace.readLocal(owner, name, safePath)?.let { text ->
-            return respond(repo, safePath, branch, text, maxBytes, source = "local mirror")
+        // 1. Local mirror, but only when no specific branch was requested. The mirror
+        //    tracks one branch, so answering a different branch's read from it would be
+        //    wrong.
+        if (branch == "HEAD") {
+            workspace.readLocal(owner, name, safePath)?.let { text ->
+                return respond(repo, safePath, branch, text, maxBytes, source = "local mirror")
+            }
         }
 
         // 2. GitHub, then cache + mirror the result.
@@ -91,8 +100,11 @@ class ReadFileTool(
         source: String,
         sha: String? = null,
     ): JsonObject {
-        val truncated = text.length > maxBytes
-        val body = if (truncated) text.take(maxBytes) else text
+        // Compare UTF-8 bytes, not chars: a multi-byte file could exceed the byte budget
+        // while its char count looked under it.
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        val truncated = utf8.size > maxBytes
+        val body = if (truncated) utf8.copyOf(maxBytes).toString(Charsets.UTF_8) else text
         val header = buildString {
             appendLine("$repo:$path @ $branch ($source)")
             if (sha != null) appendLine("sha: $sha")

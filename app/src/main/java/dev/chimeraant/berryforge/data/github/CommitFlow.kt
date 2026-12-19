@@ -89,13 +89,9 @@ class CommitFlow(
 
         // ---- Sandbox: record locally, never touch the remote ----
         if (sandbox.isSandboxed()) {
-            workspace.commitSucceeded(
-                owner = owner,
-                name = name,
-                newShas = emptyMap(),
-                committedPaths = toCommit,
-                branch = targetBranch,
-            )
+            // Deliberately do NOT call commitSucceeded: nothing was pushed, so clearing
+            // the dirty flags would tell the editor the working copy is in sync with
+            // GitHub when it is not. The change stays recorded for audit and revert.
             return CommitOutcome(
                 branch = targetBranch,
                 commitSha = "sandbox-${System.currentTimeMillis()}",

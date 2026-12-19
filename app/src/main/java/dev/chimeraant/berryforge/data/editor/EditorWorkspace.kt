@@ -71,7 +71,24 @@ class EditorWorkspace(private val context: Context) {
 
     fun repoDir(owner: String, name: String): File = File(root, "$owner/$name").apply { mkdirs() }
 
-    fun fileFor(owner: String, name: String, path: String): File = File(repoDir(owner, name), path)
+    /**
+     * Resolves a repo-relative [path] to a file inside the repository mirror.
+     *
+     * Defense in depth: the MCP tools validate paths, but this is the single choke point
+     * every read/write/delete goes through, so a `..` segment (or an absolute path) must
+     * never be allowed to resolve outside the mirror. `normalize()` is pure path algebra,
+     * so this stays cheap enough to call on the main thread.
+     */
+    fun fileFor(owner: String, name: String, path: String): File {
+        val base = repoDir(owner, name)
+        val candidate = File(base, path).normalize()
+        val basePath = base.absoluteFile.normalize().path
+        val candidatePath = candidate.absoluteFile.normalize().path
+        if (candidatePath != basePath && !candidatePath.startsWith(basePath + File.separator)) {
+            throw IllegalArgumentException("Path escapes the repository mirror: $path")
+        }
+        return candidate
+    }
 
     private fun stateFile(owner: String, name: String): File =
         File(File(repoDir(owner, name), STATE_DIR), "state.json")

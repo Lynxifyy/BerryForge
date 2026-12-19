@@ -2,6 +2,7 @@ package dev.chimeraant.berryforge.data.github
 
 import android.util.Base64
 import dev.chimeraant.berryforge.core.Http
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -113,7 +114,9 @@ class GitHubApi(private val auth: GitHubAuth) {
         var page = 1
         var done = false
         while (page <= maxPages && !done) {
-            val chunk = runCatching { myRepos(page = page) }.getOrNull()
+            val chunk = runCatching { myRepos(page = page) }
+                .onFailure { it.rethrowIfCancellation() }
+                .getOrNull()
             if (chunk == null) {
                 done = true
             } else {
@@ -321,13 +324,20 @@ class GitHubApi(private val auth: GitHubAuth) {
         send("PATCH", "/repos/$owner/$name/git/refs/heads/${encodeRef(branch)}", body)
     }
 
-    /** The tree SHA of a commit, needed as `base_tree` for a delta tree. */
-    suspend fun commitTreeSha(owner: String, name: String, commitSha: String): String? =
-        runCatching {
-            val response = get("/repos/$owner/$name/git/commits/$commitSha")
-            json.parseToJsonElement(response).jsonObject["tree"]?.jsonObject
-                ?.get("sha")?.jsonPrimitive?.content
-        }.getOrNull()
+    /**
+     * The tree SHA of [commitSha], used as the base tree for the next commit.
+     *
+     * A missing base tree is never safe to continue with: `createTree` without
+     * `base_tree` produces a tree containing *only* the paths we pass, which GitHub
+     * then commits as the whole repo — silently deleting every other file. So a
+     * failure to resolve it throws instead of returning null.
+     */
+    suspend fun commitTreeSha(owner: String, name: String, commitSha: String): String {
+        val response = get("/repos/$owner/$name/git/commits/$commitSha")
+        return json.parseToJsonElement(response).jsonObject["tree"]?.jsonObject
+            ?.get("sha")?.jsonPrimitive?.content
+            ?: throw GitHubException(502, "git/commits/$commitSha", "GitHub returned no tree sha")
+    }
 
     // ---- Pull requests ----
 

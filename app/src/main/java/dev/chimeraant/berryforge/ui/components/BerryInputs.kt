@@ -119,7 +119,14 @@ fun BerryTextField(
                         enabled = enabled,
                         singleLine = singleLine,
                         interactionSource = interaction,
-                        textStyle = if (mono) BerryType.Code else BerryType.Body.copy(color = BerryColors.TextPrimary),
+                        textStyle = if (mono) {
+                            // BerryType.Code has no colour of its own; without this the
+                            // mono fields (endpoint, PAT, API key, relay) inherited the
+                            // default and rendered near-invisible on the dark surface.
+                            BerryType.Code.copy(color = BerryColors.TextPrimary)
+                        } else {
+                            BerryType.Body.copy(color = BerryColors.TextPrimary)
+                        },
                         cursorBrush = SolidColor(BerryColors.Edit),
                         visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
                         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),

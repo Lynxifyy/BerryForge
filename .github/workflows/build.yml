@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    name: Assemble debug APK
+    name: Assemble and verify APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -62,7 +62,46 @@ jobs:
       - name: Run lint
         run: ./gradlew lintDebug --no-daemon
 
-      # Lint findings are advisory for now, but the report is worth keeping.
+      # Decode the signing keystore into the runner's temp dir. The keystore and its
+      # passwords are repo secrets, so nothing sensitive is ever committed. On a fork PR
+      # the secret is unavailable and the release build simply stays unsigned.
+      - name: Restore release signing key
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          SIGNING_KEY_STORE: ${{ secrets.SIGNING_KEY_STORE }}
+        run: |
+          if [ -z "$SIGNING_KEY_STORE" ]; then
+            echo "No signing key secret; release APK will be unsigned."
+            exit 0
+          fi
+          printf '%s' "$SIGNING_KEY_STORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "BERRYFORGE_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      # R8/ProGuard keep rules are only exercised by a release build. Without this step
+      # a broken keep rule (serialization models, reflection, JNI) shipped undetected.
+      - name: Assemble release (R8 verification)
+        env:
+          BERRYFORGE_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          BERRYFORGE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          BERRYFORGE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify release signature
+        if: env.BERRYFORGE_KEYSTORE_PATH != ''
+        run: |
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort | tail -1)"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk
+
+      - name: Upload signed release APK
+        if: env.BERRYFORGE_KEYSTORE_PATH != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: BerryForge-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # Upload the report even when lint fails, so the failure is diagnosable.
       - name: Upload lint report
         if: always()
         uses: actions/upload-artifact@v4
@@ -72,13 +111,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # The Gradle build names the output BerryForge.apk itself (see the
-      # androidComponents block in app/build.gradle.kts), so there is no rename
-      # step here — the artefact is already called the right thing.
+      # The Gradle build names the output per variant (see the androidComponents block
+      # in app/build.gradle.kts), so debug and release no longer collide on one name.
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BerryForge
-          path: app/build/outputs/apk/debug/BerryForge.apk
+          path: app/build/outputs/apk/debug/BerryForge-debug.apk
           if-no-files-found: error
           retention-days: 30

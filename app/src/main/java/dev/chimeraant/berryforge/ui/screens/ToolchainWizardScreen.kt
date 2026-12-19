@@ -277,6 +277,11 @@ fun ToolchainWizardScreen(
                                 text = "Retry",
                                 onClick = {
                                     running = true
+                                    // Reset progress before relaunching: a retry used to
+                                    // resume the bar at the failed component's fraction
+                                    // while the installer started over from index 0.
+                                    fraction = 0f
+                                    currentIndex = 0
                                     scope.launchSafely(onError = { running = false }) { viewModel.toolchain.install { index, _, value ->
                                         currentIndex = index
                                         fraction = value

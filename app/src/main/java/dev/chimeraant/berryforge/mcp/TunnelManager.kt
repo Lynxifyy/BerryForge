@@ -3,6 +3,7 @@ package dev.chimeraant.berryforge.mcp
 import android.content.Context
 import android.util.Log
 import dev.chimeraant.berryforge.core.Http
+import dev.chimeraant.berryforge.core.rethrowIfCancellation
 import dev.chimeraant.berryforge.data.settings.SecureStore
 import dev.chimeraant.berryforge.data.settings.SettingsStore
 import dev.chimeraant.berryforge.data.settings.TunnelMode
@@ -97,6 +98,7 @@ class TunnelManager(
                 TunnelMode.NONE -> TunnelState.Off
             }
         }.getOrElse { error ->
+            error.rethrowIfCancellation()
             TunnelState.Failed(mode, error.message ?: "Tunnel failed to start")
         }
         _state.value = result

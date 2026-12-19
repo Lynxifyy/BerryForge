@@ -4,7 +4,7 @@
 
 The MCP server itself is complete and self-contained: JSON-RPC 2.0 over the
 Streamable HTTP and HTTP+SSE transports, bearer authentication, approval gating,
-sandbox enforcement and the eight tools. None of that depends on a tunnel. The
+sandbox enforcement and the fourteen tools. None of that depends on a tunnel. The
 server binds to `127.0.0.1` and is reachable on the device with no external
 service involved.
 
@@ -60,7 +60,7 @@ server and can be tested on-device without any tunnel at all.
      -H "Content-Type: application/json" \
      -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
    ```
-   Expect the eight tool definitions.
+   Expect the fourteen tool definitions.
 
 4. Paste the URL and token into OpenHands and confirm the handshake and a
    `list_repos` call both succeed.

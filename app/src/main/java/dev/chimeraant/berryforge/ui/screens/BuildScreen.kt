@@ -48,7 +48,6 @@ import dev.chimeraant.berryforge.ui.components.BerryIcon
 import dev.chimeraant.berryforge.ui.components.BerryIconButton
 import dev.chimeraant.berryforge.ui.components.BerrySearchField
 import dev.chimeraant.berryforge.ui.components.BerrySheet
-import dev.chimeraant.berryforge.ui.components.BerrySnackbar
 import dev.chimeraant.berryforge.ui.components.BerrySurface
 import dev.chimeraant.berryforge.ui.components.BerryTopBar
 import dev.chimeraant.berryforge.ui.design.BerryColors
@@ -287,13 +286,6 @@ fun BuildScreen(
         }
         }
 
-        // Overlaid on the content, anchored top-right so it clears the bottom nav.
-        BerrySnackbar(
-            message = viewModel.toastValue(),
-            onDismiss = { viewModel.toast(null) },
-            icon = BerryIcons.Info,
-            modifier = Modifier.align(Alignment.TopEnd),
-        )
     }
 
     apkSheet?.let { apk ->

@@ -79,7 +79,9 @@ class InstallApkTool(
             context.cacheDir.canonicalPath,
         )
         val canonical = apk.canonicalPath
-        if (allowedRoots.none { canonical.startsWith(it) }) {
+        // Compare with a trailing separator so a sibling directory sharing a name prefix
+        // (e.g. filesDir/workspaces_evil vs filesDir/workspaces) cannot slip through.
+        if (allowedRoots.none { canonical == it || canonical.startsWith(it + File.separator) }) {
             throw McpToolException("Refusing to install an APK from outside the BerryForge workspace.")
         }
 
@@ -131,7 +133,7 @@ class InstallApkTool(
                     }
                 } ?: error("Could not read ${apk.name}")
 
-                val intent = Intent(dev.chimeraant.berryforge.build.ApkInstallReceiver.ACTION_INSTALL_RESULT)
+                val intent = Intent("${context.packageName}${dev.chimeraant.berryforge.build.ApkInstallReceiver.ACTION_SUFFIX}")
                     .setPackage(context.packageName)
                 val pending = PendingIntent.getBroadcast(
                     context,

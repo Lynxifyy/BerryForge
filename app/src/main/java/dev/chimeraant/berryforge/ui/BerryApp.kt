@@ -106,6 +106,9 @@ fun BerryApp(viewModel: BerryViewModel) {
                                 onOpenRepo = {
                                     // Opening a repo from Profile belongs on the Repos
                                     // tab: it lands the user where the file tree lives.
+                                    // The overlay must close too, otherwise the repo opens
+                                    // behind the still-visible Profile and looks broken.
+                                    showProfile = false
                                     destination = Destination.Repos
                                     viewModel.openRepo(it)
                                 },
@@ -227,6 +230,12 @@ fun BerryApp(viewModel: BerryViewModel) {
                 BerryBottomBar(
                     current = destination,
                     onSelect = { selected ->
+                        // Switching tabs dismisses any overlay, otherwise a Profile /
+                        // Manage accounts / APK tester sheet opened over the old tab
+                        // stays on screen covering the newly selected one.
+                        showProfile = false
+                        showAccounts = false
+                        showApkTester = false
                         // Leaving the editor closes the open file and the jump target:
                         // otherwise switching tabs stayed in edit mode because the
                         // open-file branch is checked before the destination branches.
